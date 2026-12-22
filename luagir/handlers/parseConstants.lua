@@ -1,6 +1,8 @@
 local xml = require('luagir.utils.xml')
 
-return function(constants)
+---@param ctx luagir.Context
+---@param constants table[]?
+return function(ctx, constants)
     local consts = {}
 
     if not constants then
@@ -8,20 +10,25 @@ return function(constants)
     end
 
     for _, const in ipairs(constants) do
+        local attr = const._attr or {}
         local value
-
-        local _type = xml.getXMLType(const.type)
+        local _type = xml.getXMLType(ctx, const.type or const.array, 'constant')
 
         if _type == 'string' then
-            value = string.format('%q', const._attr.value)
+            value = string.format('%q', attr.value)
         else
-            value = const._attr.value
+            value = attr.value
         end
 
-        table.insert(consts, {
-            name = const._attr.name,
+        consts[#consts + 1] = {
+            name = attr.name,
             value = value,
-        })
+            doc = xml.extractDoc(const),
+            ctype = attr['c:type'],
+            version = attr.version,
+            deprecated = attr.deprecated == '1',
+            deprecated_version = attr['deprecated-version'],
+        }
     end
 
     return consts

@@ -1,92 +1,62 @@
 local file = require('luagir.utils.file')
 local print_utils = require('luagir.utils.print')
 local repository = require('luagir.utils.repository')
+local Context = require('luagir.utils.context')
+local overrides_loader = require('luagir.utils.overrides')
+local types = require('luagir.utils.types')
 
 local parseBitfields = require('luagir.handlers.parseBitfields')
+local parseCallbacks = require('luagir.handlers.parseCallbacks')
 local parseClasses = require('luagir.handlers.parseClasses')
 local parseConstants = require('luagir.handlers.parseConstants')
 local parseEnumerations = require('luagir.handlers.parseEnumerations')
 local parseFunctions = require('luagir.handlers.parseFunctions')
 
-local emit = require('luagir.emitters')
+local emitters = require('luagir.emitters')
 
-_G.SCOPE = {
-    namespace = '',
-    version = '',
-    lines = {},
-    bitfields = {},
-    classes = {},
-    functions = {},
-    append_line = function(self, line)
-        table.insert(self.lines, line or '')
-    end,
-    clear = function(self)
-        self.lines = {}
-        self.bitfields = {}
-        self.classes = {}
-        self.functions = {}
-    end,
-}
+---@param ctx luagir.Context
+---@param emitter table
+local function generateAnnotations(ctx, emitter)
+    local docs_enabled = ctx.docs_enabled
 
----@param repo luagir.Repository
-local function generateAnnotations(repo, opts)
-    local docs_enabled = opts.docs
-
-    local modname = string.format(
-        'luagir.overrides.%s-%s',
-        repo.namespace._attr.name,
-        repo.namespace._attr.version
-    )
-
-    local ok, overrides = pcall(require, modname)
-
-    if not ok then
-        overrides = require('luagir.overrides.default')
+    for _, definition in ipairs(ctx.overrides.definitions) do
+        ctx:add()
+        ctx:add(definition)
     end
 
-    -- Wire up overrides for getTypeOverride in xml.lua
-    repo.override = overrides
+    local bitfields = parseBitfields(ctx, ctx.repo.namespace.bitfield)
+    local enumerations = parseEnumerations(ctx, ctx.repo.namespace.enumeration)
+    local callbacks = parseCallbacks(ctx, ctx.repo.namespace.callback)
+    local constants = parseConstants(ctx, ctx.repo.namespace.constant)
+    local functions = parseFunctions.parse(ctx, ctx.repo.namespace['function'])
+    local classes = parseClasses(ctx, ctx.repo.namespace.class, 'class')
+    local interfaces = parseClasses(ctx, ctx.repo.namespace.interface, 'interface')
+    local records = parseClasses(ctx, ctx.repo.namespace.record, 'record')
 
-    for _, definition in ipairs(overrides.definitions) do
-        SCOPE:append_line()
-        SCOPE:append_line(definition)
-    end
+    emitter:emitConstants(ctx, constants, docs_enabled)
+    emitter:emitBitfields(ctx, bitfields, docs_enabled)
+    emitter:emitEnumerations(ctx, enumerations, docs_enabled)
+    emitter:emitCallbacks(ctx, callbacks, docs_enabled)
+    emitter:emitFunctions(ctx, functions, docs_enabled)
 
-    -- Parse all sections
-    local constants = parseConstants(repo.namespace.constant)
-    local bitfields = parseBitfields(repo.namespace.bitfield)
-    local enumerations = parseEnumerations(repo.namespace.enumeration)
-    local functions = parseFunctions(repo.namespace['function'])
-    local classes = parseClasses(repo.namespace.class)
-    local interfaces = parseClasses(repo.namespace.interface)
-    local records = parseClasses(repo.namespace.record)
-
-    emit.emitConstants(constants)
-    emit.emitBitfields(bitfields, docs_enabled)
-    emit.emitEnumerations(enumerations, docs_enabled)
-    emit.emitFunctions(functions, docs_enabled)
-
-    -- Gather classes (including interfaces and records)
     local all_classes = {}
 
-    for _, array in ipairs { records, classes, interfaces } do
-        for _, item in ipairs(array) do
-            table.insert(all_classes, item)
+    for _, list in ipairs { records, classes, interfaces } do
+        for _, item in ipairs(list) do
+            all_classes[#all_classes + 1] = item
         end
     end
 
-    -- Emit class sections
     for _, class in ipairs(all_classes) do
-        local ns_name = SCOPE.namespace .. '.' .. class.name
-
-        -- Build parent list
+        local ns_name = ctx.namespace .. '.' .. class.name
         local parent_classes = {}
 
-        for _, v in ipairs(class.inherits) do
-            if v:find('%.') then
-                table.insert(parent_classes, v)
+        for _, parent in ipairs(class.inherits) do
+            if parent:find('%.') then
+                parent_classes[#parent_classes + 1] = parent
             else
-                table.insert(parent_classes, string.format('%s.%s', SCOPE.namespace, v))
+                parent_classes[#parent_classes + 1] =
+                    string.format('%s.%s', ctx.namespace, parent)
             end
         end
 
@@ -94,19 +64,17 @@ local function generateAnnotations(repo, opts)
         local has_signals = #class.signals > 0
 
         if has_props then
-            emit.emitClassProperties(ns_name, class, parent_classes, docs_enabled)
-            emit.emitClassNotifySignals(ns_name, class, parent_classes)
+            emitter:emitClassProperties(ctx, ns_name, class, parent_classes, docs_enabled)
+            emitter:emitClassNotifySignals(ctx, ns_name, class, parent_classes)
         end
 
         if has_signals or has_props then
-            emit.emitClassSignals(ns_name, class, parent_classes, docs_enabled)
+            emitter:emitClassSignals(ctx, ns_name, class, parent_classes, docs_enabled)
         end
 
-        emit.emitClassConstructorParams(ns_name, class, parent_classes, docs_enabled)
+        emitter:emitClassConstructorParams(ctx, ns_name, class, parent_classes, docs_enabled)
 
-        -- Build class inheritance chain
         local all_inherits = {}
-
         for _, parent in ipairs(parent_classes) do
             table.insert(all_inherits, 1, parent)
         end
@@ -124,78 +92,66 @@ local function generateAnnotations(repo, opts)
             inherits_str = ' : ' .. table.concat(all_inherits, ', ')
         end
 
+        ctx:add()
+
         if docs_enabled then
-            emit.emitDoc(class.doc)
+            emitter:emitDoc(ctx, class.doc)
+        end
+        if class.deprecated then
+            ctx:add('---@deprecated')
         end
 
-        SCOPE:append_line()
-
-        SCOPE:append_line(string.format('---@class %s%s', ns_name, inherits_str))
-
-        -- Constructor overloads
-        SCOPE:append_line(
+        ctx:add(string.format('---@class %s%s', ns_name, inherits_str))
+        ctx:add(
             string.format('---@overload fun(args: %s.ConstructorParams): %s', ns_name, ns_name)
         )
+        ctx:add(string.format('%s.%s = {}', ctx.namespace, class.name))
 
-        SCOPE:append_line(string.format('%s.%s = {}', SCOPE.namespace, class.name))
-
-        -- Instance methods
         for _, method in ipairs(class.methods) do
             method.separator = ':'
         end
+        emitter:emitClassMethods(ctx, ns_name, class.methods, docs_enabled)
 
-        emit.emitClassMethods(ns_name, class.methods, docs_enabled)
-
-        -- Class (static) methods
         for _, fn in ipairs(class.class_methods) do
             fn.separator = '.'
         end
-
-        emit.emitClassMethods(ns_name, class.class_methods, docs_enabled)
+        emitter:emitClassMethods(ctx, ns_name, class.class_methods, docs_enabled)
     end
 
-    local all_lines = {
-        '---@meta _',
-        '',
-        '-- Type Definitions for Lua-Lgi',
-        '-- These type definitions are automatically generated, do not edit them by hand.',
-        '-- If you found a bug create a bug report on https://github.com/tokyob0t/luagir',
-        '-- made with <3',
-        '',
-        string.format('---@class %s', SCOPE.namespace),
-        string.format('local %s = {}', SCOPE.namespace),
-    }
+    local all_lines = emitter:header(ctx.namespace)
 
-    for _, line in ipairs(SCOPE.lines) do
-        table.insert(all_lines, line)
+    for _, line in ipairs(ctx.lines) do
+        all_lines[#all_lines + 1] = line
     end
 
     return all_lines
 end
 
--- File Output
-
+---@param state table
 ---@param repo luagir.Repository
 ---@param opts luagir.Options
-local function writeRepository(repo, opts)
-    SCOPE.namespace = repo.namespace._attr.name
-    SCOPE.version = repo.namespace._attr.version
-    SCOPE.repository = repo
-    SCOPE:clear()
+---@param emitter table
+local function writeRepository(state, repo, opts, emitter)
+    local namespace = repo.namespace._attr.name
+    local version = repo.namespace._attr.version
+    local overrides = overrides_loader.load(namespace, version)
 
-    local lines = generateAnnotations(repo, opts)
+    repo.override = overrides
 
-    local path = string.format('%s/%s-%s.lua', opts.dest_directory, SCOPE.namespace, SCOPE.version)
+    local ctx = Context.new(state, opts, repo, overrides)
+    local lines = generateAnnotations(ctx, emitter)
+    local path = string.format('%s/%s-%s.lua', opts.dest_directory, ctx.namespace, ctx.version)
 
     file.writeFile(path, table.concat(lines, '\n'))
 end
 
--- Orchestration
-
+---@param state table
 ---@param gir string
 ---@param opts luagir.Options
 ---@param generated table<string, boolean>
-local function generateRepository(gir, opts, generated, branches)
+---@param branches boolean[]?
+---@param emitter table
+local function generateRepository(state, gir, opts, generated, branches, emitter)
     branches = branches or {}
 
     local repo = repository.loadRepository(gir, {
@@ -208,7 +164,6 @@ local function generateRepository(gir, opts, generated, branches)
 
     local namespace = repo.namespace._attr.name
     local version = repo.namespace._attr.version
-
     local key = string.format('%s-%s', namespace, version)
 
     if generated[key] then
@@ -224,7 +179,6 @@ local function generateRepository(gir, opts, generated, branches)
 
         for i, include in ipairs(includes) do
             local dep = string.format('%s-%s', include._attr.name, include._attr.version)
-
             local next_branches = {}
 
             for j, value in ipairs(branches) do
@@ -233,11 +187,11 @@ local function generateRepository(gir, opts, generated, branches)
 
             next_branches[#next_branches + 1] = i < #includes
 
-            generateRepository(dep, opts, generated, next_branches)
+            generateRepository(state, dep, opts, generated, next_branches, emitter)
         end
     end
 
-    writeRepository(repo, opts)
+    writeRepository(state, repo, opts, emitter)
 end
 
 ---@param girs string[]
@@ -247,6 +201,10 @@ return function(girs, opts)
 
     opts.docs = not not opts.docs
     opts.dependencies = opts.dependencies ~= false
+    opts.lsp = opts.lsp or emitters.default()
+
+    local emitter = emitters.get(opts.lsp)
+
     assert(opts.dest_directory, 'dest_directory is required')
     assert(
         os.execute(string.format('mkdir -p %q', opts.dest_directory)),
@@ -254,8 +212,11 @@ return function(girs, opts)
     )
 
     local generated = {}
+    local state = {
+        registry = types.newRegistry(),
+    }
 
     for _, gir in ipairs(girs) do
-        generateRepository(gir, opts, generated)
+        generateRepository(state, gir, opts, generated, nil, emitter)
     end
 end
