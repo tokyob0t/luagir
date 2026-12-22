@@ -1,5 +1,5 @@
-local default_overrides = require('luagir.overrides.default')
 local array = require('luagir.utils.array')
+local default_overrides = require('luagir.overrides.default')
 
 local M = {}
 
@@ -35,11 +35,7 @@ local function appendLines(target, lines)
 end
 
 local function findOverrideChunk(namespace, version)
-    local relative = string.format(
-        'luagir/overrides/%s-%s',
-        namespace,
-        version
-    )
+    local relative = string.format('luagir/overrides/%s-%s', namespace, version)
 
     for template in package.path:gmatch('[^;]+') do
         local candidate = template:gsub('%?', relative)
@@ -59,6 +55,7 @@ end
 
 function M.load(namespace, version)
     local custom
+    local modname = string.format('luagir.overrides.%s-%s', namespace, version)
     local chunk = findOverrideChunk(namespace, version)
 
     if chunk then
@@ -68,7 +65,6 @@ function M.load(namespace, version)
         end
         custom = result
     else
-        local modname = string.format('luagir.overrides.%s-%s', namespace, version)
         local ok, result = pcall(require, modname)
         if not ok then
             local expected = string.format("module '%s' not found", modname)
