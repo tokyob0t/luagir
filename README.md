@@ -12,7 +12,16 @@ $ luarocks install luagir
 ### Usage:
 
 ```bash
-$ luagir -D @luagir GioUnix-2.0 Adw-1
+$ luagir --lsp luals -D @luagir GioUnix-2.0 Adw-1
+```
+
+Supported language server backends: `luals` (default) and `emmylua`.
+Use `--lsp <name>` to select the annotation format. See
+[`docs/emitters.md`](docs/emitters.md) for the emitter architecture and how to
+add another backend.
+
+```bash
+$ luagir --lsp emmylua -D @luagir GioUnix-2.0 Adw-1
 GioUnix-2.0
 ├── GLib-2.0
 ├── GModule-2.0

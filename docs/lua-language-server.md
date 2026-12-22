@@ -7,9 +7,10 @@ V4 model combines a static analyzer with an annotation system inside `---@...`
 comments that can describe types, classes, generics, functions, enums, aliases,
 and modules without executing Lua code.
 
-`luagir` should keep emitting LuaLS annotations as the base format, but isolate
-the rendering in a dedicated emitter (`emitters/luals.lua` or similar) so that
-the EmmyLua and Fennel variants do not contaminate the output.
+`luagir` emits LuaLS annotations through the `luals` backend
+(`luagir/emitters/luals.lua`). Use `luagir --lsp luals` (the default) to select
+it; other backends are isolated behind the same emitter interface so their
+syntax does not contaminate LuaLS output.
 
 - Binary: `luals` (historically `lua-language-server`).
 - Configuration: `.luarc.json` or `.luarc.jsonc`.

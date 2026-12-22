@@ -5,8 +5,9 @@
 EmmyLua Analyzer Rust (`emmylua_ls`) is an independent language server written
 in Rust that implements the EmmyLua ecosystem and is compatible with much of
 Luacats/LuaLS annotation syntax. For `luagir` it is the second metadata backend:
-it can reuse much of LuaLS's type model, but rendering must stay isolated so it
-emits EmmyLua-specific syntax and tags without breaking LuaLS output.
+use `luagir --lsp emmylua` to render through `luagir/emitters/emmylua.lua`.
+It can reuse much of LuaLS's type model, but rendering stays isolated so it
+emits EmmyLua-specific formatting without breaking LuaLS output.
 
 - Binary: `emmylua_ls`.
 - Configuration: `.emmyrc.json` (recommended), `.luarc.json` (compatibility), or

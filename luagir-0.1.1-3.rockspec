@@ -36,6 +36,9 @@ build = {
         ['luagir.utils.xml'] = 'luagir/utils/xml.lua',
         --- emitters
         ['luagir.emitters'] = 'luagir/emitters/init.lua',
+        ['luagir.emitters.common'] = 'luagir/emitters/common.lua',
+        ['luagir.emitters.emmylua'] = 'luagir/emitters/emmylua.lua',
+        ['luagir.emitters.luals'] = 'luagir/emitters/luals.lua',
         --- Overrides
         ['luagir.overrides.default'] = 'luagir/overrides/default.lua',
         ['luagir.overrides.GLib-2.0'] = 'luagir/overrides/GLib-2.0.lua',

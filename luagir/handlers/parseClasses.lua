@@ -62,7 +62,7 @@ local function getClassProps(ctx, class)
                     name = xml.sanitizeName(attr.name),
                     type = field_type,
                     doc = xml.extractDoc(field),
-                    writable = attr.writable ~= '0',
+                    writable = attr.writable == '1',
                     construct = attr.construct == '1',
                     default_value = attr['default-value'],
                 }
@@ -81,7 +81,7 @@ local function getClassProps(ctx, class)
                 name = xml.sanitizeName(attr.name),
                 type = prop_type,
                 doc = xml.extractDoc(prop),
-                writable = attr.writable ~= '0',
+                writable = attr.writable == '1',
                 construct = attr.construct == '1',
                 default_value = attr['default-value'],
             }

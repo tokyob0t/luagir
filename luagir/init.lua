@@ -12,10 +12,11 @@ local parseConstants = require('luagir.handlers.parseConstants')
 local parseEnumerations = require('luagir.handlers.parseEnumerations')
 local parseFunctions = require('luagir.handlers.parseFunctions')
 
-local emit = require('luagir.emitters')
+local emitters = require('luagir.emitters')
 
 ---@param ctx luagir.Context
-local function generateAnnotations(ctx)
+---@param emitter table
+local function generateAnnotations(ctx, emitter)
     local docs_enabled = ctx.docs_enabled
 
     for _, definition in ipairs(ctx.overrides.definitions) do
@@ -32,11 +33,11 @@ local function generateAnnotations(ctx)
     local interfaces = parseClasses(ctx, ctx.repo.namespace.interface, 'interface')
     local records = parseClasses(ctx, ctx.repo.namespace.record, 'record')
 
-    emit.emitConstants(ctx, constants, docs_enabled)
-    emit.emitBitfields(ctx, bitfields, docs_enabled)
-    emit.emitEnumerations(ctx, enumerations, docs_enabled)
-    emit.emitCallbacks(ctx, callbacks, docs_enabled)
-    emit.emitFunctions(ctx, functions, docs_enabled)
+    emitter:emitConstants(ctx, constants, docs_enabled)
+    emitter:emitBitfields(ctx, bitfields, docs_enabled)
+    emitter:emitEnumerations(ctx, enumerations, docs_enabled)
+    emitter:emitCallbacks(ctx, callbacks, docs_enabled)
+    emitter:emitFunctions(ctx, functions, docs_enabled)
 
     local all_classes = {}
 
@@ -63,15 +64,15 @@ local function generateAnnotations(ctx)
         local has_signals = #class.signals > 0
 
         if has_props then
-            emit.emitClassProperties(ctx, ns_name, class, parent_classes, docs_enabled)
-            emit.emitClassNotifySignals(ctx, ns_name, class, parent_classes)
+            emitter:emitClassProperties(ctx, ns_name, class, parent_classes, docs_enabled)
+            emitter:emitClassNotifySignals(ctx, ns_name, class, parent_classes)
         end
 
         if has_signals or has_props then
-            emit.emitClassSignals(ctx, ns_name, class, parent_classes, docs_enabled)
+            emitter:emitClassSignals(ctx, ns_name, class, parent_classes, docs_enabled)
         end
 
-        emit.emitClassConstructorParams(ctx, ns_name, class, parent_classes, docs_enabled)
+        emitter:emitClassConstructorParams(ctx, ns_name, class, parent_classes, docs_enabled)
 
         local all_inherits = {}
         for _, parent in ipairs(parent_classes) do
@@ -94,7 +95,7 @@ local function generateAnnotations(ctx)
         ctx:add()
 
         if docs_enabled then
-            emit.emitDoc(ctx, class.doc)
+            emitter:emitDoc(ctx, class.doc)
         end
         if class.deprecated then
             ctx:add('---@deprecated')
@@ -109,25 +110,15 @@ local function generateAnnotations(ctx)
         for _, method in ipairs(class.methods) do
             method.separator = ':'
         end
-        emit.emitClassMethods(ctx, ns_name, class.methods, docs_enabled)
+        emitter:emitClassMethods(ctx, ns_name, class.methods, docs_enabled)
 
         for _, fn in ipairs(class.class_methods) do
             fn.separator = '.'
         end
-        emit.emitClassMethods(ctx, ns_name, class.class_methods, docs_enabled)
+        emitter:emitClassMethods(ctx, ns_name, class.class_methods, docs_enabled)
     end
 
-    local all_lines = {
-        '---@meta _',
-        '',
-        '-- Type Definitions for Lua-Lgi',
-        '-- These type definitions are automatically generated, do not edit them by hand.',
-        '-- If you found a bug create a bug report on https://github.com/tokyob0t/luagir',
-        '-- made with <3',
-        '',
-        string.format('---@class %s', ctx.namespace),
-        string.format('local %s = {}', ctx.namespace),
-    }
+    local all_lines = emitter:header(ctx.namespace)
 
     for _, line in ipairs(ctx.lines) do
         all_lines[#all_lines + 1] = line
@@ -139,7 +130,8 @@ end
 ---@param state table
 ---@param repo luagir.Repository
 ---@param opts luagir.Options
-local function writeRepository(state, repo, opts)
+---@param emitter table
+local function writeRepository(state, repo, opts, emitter)
     local namespace = repo.namespace._attr.name
     local version = repo.namespace._attr.version
     local overrides = overrides_loader.load(namespace, version)
@@ -147,7 +139,7 @@ local function writeRepository(state, repo, opts)
     repo.override = overrides
 
     local ctx = Context.new(state, opts, repo, overrides)
-    local lines = generateAnnotations(ctx)
+    local lines = generateAnnotations(ctx, emitter)
     local path = string.format('%s/%s-%s.lua', opts.dest_directory, ctx.namespace, ctx.version)
 
     file.writeFile(path, table.concat(lines, '\n'))
@@ -158,7 +150,8 @@ end
 ---@param opts luagir.Options
 ---@param generated table<string, boolean>
 ---@param branches boolean[]?
-local function generateRepository(state, gir, opts, generated, branches)
+---@param emitter table
+local function generateRepository(state, gir, opts, generated, branches, emitter)
     branches = branches or {}
 
     local repo = repository.loadRepository(gir, {
@@ -194,11 +187,11 @@ local function generateRepository(state, gir, opts, generated, branches)
 
             next_branches[#next_branches + 1] = i < #includes
 
-            generateRepository(state, dep, opts, generated, next_branches)
+            generateRepository(state, dep, opts, generated, next_branches, emitter)
         end
     end
 
-    writeRepository(state, repo, opts)
+    writeRepository(state, repo, opts, emitter)
 end
 
 ---@param girs string[]
@@ -208,6 +201,10 @@ return function(girs, opts)
 
     opts.docs = not not opts.docs
     opts.dependencies = opts.dependencies ~= false
+    opts.lsp = opts.lsp or emitters.default()
+
+    local emitter = emitters.get(opts.lsp)
+
     assert(opts.dest_directory, 'dest_directory is required')
     assert(
         os.execute(string.format('mkdir -p %q', opts.dest_directory)),
@@ -220,6 +217,6 @@ return function(girs, opts)
     }
 
     for _, gir in ipairs(girs) do
-        generateRepository(state, gir, opts, generated)
+        generateRepository(state, gir, opts, generated, nil, emitter)
     end
 end
