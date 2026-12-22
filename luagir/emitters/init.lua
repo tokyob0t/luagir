@@ -1,141 +1,297 @@
-local docSuffix = function(doc, enabled)
-    if enabled and doc then
-        return ' ' .. doc
+local array = require('luagir.utils.array')
+local naming = require('luagir.utils.naming')
+
+local M = {}
+
+local function inlineDoc(doc, enabled)
+    if not enabled or not doc then
+        return ''
     end
-    return ''
+
+    local text = doc:gsub('\n', ' '):gsub('%s+', ' ')
+    if text == '' then
+        return ''
+    end
+    return ' ' .. text
+end
+
+local function emitDoc(ctx, doc, indent)
+    if not doc then
+        return
+    end
+
+    for line in doc:gmatch('[^\n]+') do
+        ctx:add(string.format('%s--- %s', indent or '', line))
+    end
 end
 
 local function buildInherits(parent_classes, suffix)
     local inherits = {}
     for _, parent in ipairs(parent_classes) do
-        table.insert(inherits, parent .. '.' .. suffix)
+        inherits[#inherits + 1] = parent .. '.' .. suffix
     end
     return #inherits > 0 and ' : ' .. table.concat(inherits, ', ') or ''
 end
 
-local M = {}
+local function emitCallable(ctx, owner, separator, name, params)
+    local param_names = array.map(params, function(param)
+        return param.name
+    end)
 
-M.emitDoc = function(doc, indent)
-    if not doc then
+    if naming.isIdentifier(name) then
+        ctx:add(
+            string.format(
+                'function %s%s%s(%s) end',
+                owner,
+                separator,
+                name,
+                table.concat(param_names, ', ')
+            )
+        )
+    else
+        local all_params = {}
+        if separator == ':' then
+            all_params[#all_params + 1] = 'self'
+        end
+        for _, param_name in ipairs(param_names) do
+            all_params[#all_params + 1] = param_name
+        end
+        ctx:add(
+            string.format(
+                '%s[%q] = function(%s) end',
+                owner,
+                name,
+                table.concat(all_params, ', ')
+            )
+        )
+    end
+end
+
+local function emitReturns(ctx, returns)
+    if not returns or #returns == 0 then
         return
     end
-    for line in doc:gmatch('[^\n]+') do
-        SCOPE:append_line(string.format('%s---%s', indent or '', line))
+
+    local types = {}
+    for _, ret in ipairs(returns) do
+        types[#types + 1] = ret.type or 'any'
     end
+
+    ctx:add(string.format('---@return %s', table.concat(types, ', ')))
 end
 
-function M.emitConstants(constants)
-    for _, const in ipairs(constants) do
-        SCOPE:append_line()
-        SCOPE:append_line(
-            string.format('---@alias %s.%s %s', SCOPE.namespace, const.name, const.value)
+local function emitParameter(ctx, param, docs_enabled)
+    local name = param.name
+    if param.optional then
+        name = name .. '?'
+    end
+
+    ctx:add(
+        string.format(
+            '---@param %s %s%s',
+            name,
+            param.type or 'any',
+            inlineDoc(param.doc, docs_enabled)
         )
-        SCOPE:append_line(string.format('%s.%s = %s', SCOPE.namespace, const.name, const.value))
+    )
+end
+
+M.emitDoc = emitDoc
+
+---@param ctx luagir.Context
+function M.emitConstants(ctx, constants, docs_enabled)
+    for _, const in ipairs(constants) do
+        ctx:add()
+
+        if docs_enabled then
+            emitDoc(ctx, const.doc)
+        end
+        if const.deprecated then
+            ctx:add('---@deprecated')
+        end
+
+        ctx:add(string.format('---@alias %s.%s %s', ctx.namespace, const.name, const.value))
+        ctx:add(string.format('%s.%s = %s', ctx.namespace, const.name, const.value))
     end
 end
 
+---@param ctx luagir.Context
 ---@param bitfields luagir.Bitfield[]
-function M.emitBitfields(bitfields, docs_enabled)
-    --- TODO: add docs
+function M.emitBitfields(ctx, bitfields, docs_enabled)
     for _, bitfield in ipairs(bitfields) do
-        SCOPE:append_line()
+        local fullname = string.format('%s.%s', ctx.namespace, bitfield.name)
+        local alias_prefix = fullname
+        local input_alias = alias_prefix .. 'Input'
+        local set_alias = alias_prefix .. 'Set'
+        local name_alias = alias_prefix .. 'Name'
 
-        local name_union = {}
-        local fields = {}
+        ctx:add()
+
+        if docs_enabled then
+            emitDoc(ctx, bitfield.doc)
+        end
+        if bitfield.deprecated then
+            ctx:add('---@deprecated')
+        end
+
+        ctx:add(string.format('---@class %s', fullname))
 
         for _, member in ipairs(bitfield.members) do
-            table.insert(name_union, string.format('%q', member.name))
-            table.insert(fields, string.format('%s: %s', member.name, member.value))
+            if naming.isIdentifier(member.name) then
+                if member.deprecated then
+                    ctx:add('---@deprecated')
+                end
+                ctx:add(
+                    string.format(
+                        '---@field %s %s%s',
+                        member.name,
+                        member.value,
+                        inlineDoc(member.doc, docs_enabled)
+                    )
+                )
+            end
         end
 
-        SCOPE:append_line(string.format('---@alias %s.%s {', SCOPE.namespace, bitfield.name))
+        ctx:add(string.format('%s = {}', fullname))
 
-        SCOPE:append_line(string.format('---    [number]: %s,', table.concat(name_union, '|')))
-
-        for i, member in ipairs(bitfield.members) do
-            SCOPE:append_line(string.format('---    %s: %s,', member.name, member.value))
+        ctx:add()
+        ctx:add(string.format('---@alias %s', name_alias))
+        for _, member in ipairs(bitfield.members) do
+            ctx:add(string.format('---| %q', member.name))
         end
 
-        SCOPE:append_line('---}')
+        ctx:add()
+        ctx:add(string.format('---@alias %s { [string]: boolean|number }', set_alias))
+
+        ctx:add()
+        ctx:add(string.format('---@alias %s', input_alias))
+        ctx:add('---| ' .. name_alias)
+        ctx:add('---| number')
+        ctx:add('---| (' .. name_alias .. '|number)[]')
+        ctx:add('---| ' .. set_alias)
     end
 end
 
-function M.emitEnumerations(enumerations, docs_enabled)
+---@param ctx luagir.Context
+function M.emitCallbacks(ctx, callbacks, docs_enabled)
+    for _, callback in ipairs(callbacks) do
+        ctx:add()
+
+        if docs_enabled then
+            emitDoc(ctx, callback.doc)
+        end
+        if callback.deprecated then
+            ctx:add('---@deprecated')
+        end
+
+        local params = {}
+        for _, param in ipairs(callback.parameters) do
+            params[#params + 1] = string.format('%s: %s', param.name, param.type or 'any')
+        end
+
+        local signature = string.format('fun(%s)', table.concat(params, ', '))
+
+        if callback.returns and #callback.returns > 0 then
+            local returns = {}
+            for _, ret in ipairs(callback.returns) do
+                returns[#returns + 1] = ret.type or 'any'
+            end
+
+            if #returns == 1 then
+                signature = signature .. ': ' .. returns[1]
+            else
+                signature = signature .. ': (' .. table.concat(returns, ', ') .. ')'
+            end
+        end
+
+        ctx:add(
+            string.format('---@alias %s.%s %s', ctx.namespace, callback.name, signature)
+        )
+    end
+end
+
+---@param ctx luagir.Context
+function M.emitEnumerations(ctx, enumerations, docs_enabled)
     for _, enum in ipairs(enumerations) do
-        SCOPE:append_line()
-        SCOPE:append_line(string.format('---@enum (key) %s.%s', SCOPE.namespace, enum.name))
-        SCOPE:append_line(string.format('%s.%s = {', SCOPE.namespace, enum.name))
+        local fullname = string.format('%s.%s', ctx.namespace, enum.name)
+
+        ctx:add()
+
+        if docs_enabled then
+            emitDoc(ctx, enum.doc)
+        end
+        if enum.deprecated then
+            ctx:add('---@deprecated')
+        end
+
+        ctx:add(string.format('---@enum (key) %s', fullname))
+        ctx:add(string.format('%s = {', fullname))
 
         for _, member in ipairs(enum.members) do
             if docs_enabled then
-                M.emitDoc(member.doc, '   ')
+                emitDoc(ctx, member.doc, '   ')
             end
-            SCOPE:append_line(string.format('   %s = %s,', member.name, member.value))
+            if member.deprecated then
+                ctx:add('   ---@deprecated')
+            end
+            ctx:add(string.format('   %s = %s,', naming.luaKey(member.name), member.value))
         end
 
-        SCOPE:append_line('}')
+        ctx:add('}')
+        ctx:add()
+        ctx:add(string.format('---@alias %sValue %s|number', fullname, fullname))
     end
 end
 
-function M.emitFunctions(functions, docs_enabled)
+---@param ctx luagir.Context
+function M.emitFunctions(ctx, functions, docs_enabled)
     for _, fn in ipairs(functions) do
-        SCOPE:append_line()
+        ctx:add()
 
         if docs_enabled then
-            M.emitDoc(fn.doc)
+            emitDoc(ctx, fn.doc)
         end
-
-        local parameters = {}
+        if fn.deprecated then
+            ctx:add('---@deprecated')
+        end
 
         for _, param in ipairs(fn.parameters) do
-            SCOPE:append_line(
-                string.format(
-                    '---@param %s %s%s',
-                    param.name,
-                    param.type,
-                    docSuffix(param.doc, docs_enabled)
-                )
-            )
-            table.insert(parameters, param.name)
+            emitParameter(ctx, param, docs_enabled)
         end
 
-        if fn['return'] then
-            SCOPE:append_line(string.format('---@return %s', fn['return']))
-        end
+        emitReturns(ctx, fn.returns)
 
-        local parameters_str = table.concat(parameters, ', ')
-
-        SCOPE:append_line(
-            string.format('function %s.%s(%s) end', SCOPE.namespace, fn.name, parameters_str)
-        )
+        emitCallable(ctx, ctx.namespace, '.', fn.name, fn.parameters)
     end
 end
 
-function M.emitClassProperties(ns_name, class, parent_classes, docs_enabled)
+---@param ctx luagir.Context
+function M.emitClassProperties(ctx, ns_name, class, parent_classes, docs_enabled)
     local suffix = buildInherits(parent_classes, 'Properties')
 
-    SCOPE:append_line()
-    SCOPE:append_line(string.format('---@class %s.Properties%s', ns_name, suffix))
+    ctx:add()
+    ctx:add(string.format('---@class %s.Properties%s', ns_name, suffix))
 
     for _, prop in ipairs(class.properties) do
-        SCOPE:append_line(
+        ctx:add(
             string.format(
                 '---@field %s %s%s',
                 prop.name,
                 prop.type or 'any',
-                docSuffix(prop.doc, docs_enabled)
+                inlineDoc(prop.doc, docs_enabled)
             )
         )
     end
 end
 
-function M.emitClassNotifySignals(ns_name, class, parent_classes)
+---@param ctx luagir.Context
+function M.emitClassNotifySignals(ctx, ns_name, class, parent_classes)
     local suffix = buildInherits(parent_classes, 'NotifySignals')
 
-    SCOPE:append_line()
-    SCOPE:append_line(string.format('---@class %s.NotifySignals%s', ns_name, suffix))
+    ctx:add()
+    ctx:add(string.format('---@class %s.NotifySignals%s', ns_name, suffix))
 
-    SCOPE:append_line(
+    ctx:add(
         string.format(
             '---@field connect fun(self, callback: fun(self: %s, pspec: GObject.ParamSpec), property?: string, after?: boolean): integer',
             ns_name
@@ -149,101 +305,84 @@ function M.emitClassNotifySignals(ns_name, class, parent_classes)
 
     for _, prop in ipairs(class.properties) do
         if prop.doc then
-            SCOPE:append_line(string.format('---@field %s %s %s', prop.name, field_type, prop.doc))
+            ctx:add(string.format('---@field %s %s%s', prop.name, field_type, inlineDoc(prop.doc, true)))
         else
-            SCOPE:append_line(string.format('---@field %s %s', prop.name, field_type))
+            ctx:add(string.format('---@field %s %s', prop.name, field_type))
         end
     end
 end
 
-function M.emitClassSignals(ns_name, class, parent_classes, docs_enabled)
+---@param ctx luagir.Context
+function M.emitClassSignals(ctx, ns_name, class, parent_classes, docs_enabled)
     local suffix = buildInherits(parent_classes, 'Signals')
 
-    SCOPE:append_line()
-    SCOPE:append_line(string.format('---@class %s.Signals%s', ns_name, suffix))
+    ctx:add()
+    ctx:add(string.format('---@class %s.Signals%s', ns_name, suffix))
 
     for _, signal in ipairs(class.signals) do
         local signal_field = string.format('on_%s', signal.name)
         local cb_params = { string.format('self: %s', ns_name) }
         for _, param in ipairs(signal.parameters or {}) do
-            table.insert(cb_params, string.format('%s: %s', param.name, param.type or 'any'))
+            cb_params[#cb_params + 1] = string.format('%s: %s', param.name, param.type or 'any')
         end
         local cb_sig = string.format('fun(%s)', table.concat(cb_params, ', '))
         local field_type =
             string.format('%s | { connect: fun(self, callback: %s): integer }', cb_sig, cb_sig)
 
-        if docs_enabled and signal.doc then
-            SCOPE:append_line(
-                string.format('---@field %s %s %s', signal_field, field_type, signal.doc)
+        ctx:add(
+            string.format(
+                '---@field %s %s%s',
+                signal_field,
+                field_type,
+                inlineDoc(signal.doc, docs_enabled)
             )
-        else
-            SCOPE:append_line(string.format('---@field %s %s', signal_field, field_type))
-        end
+        )
     end
 
     if #class.properties > 0 then
-        SCOPE:append_line(string.format('---@field on_notify %s.NotifySignals', ns_name))
+        ctx:add(string.format('---@field on_notify %s.NotifySignals', ns_name))
     end
 end
 
-function M.emitClassConstructorParams(ns_name, class, parent_classes, docs_enabled)
+---@param ctx luagir.Context
+function M.emitClassConstructorParams(ctx, ns_name, class, parent_classes, docs_enabled)
     local suffix = buildInherits(parent_classes, 'ConstructorParams')
 
-    SCOPE:append_line()
-    SCOPE:append_line(string.format('---@class %s.ConstructorParams%s', ns_name, suffix))
+    ctx:add()
+    ctx:add(string.format('---@class %s.ConstructorParams%s', ns_name, suffix))
 
     for _, prop in ipairs(class.properties) do
-        SCOPE:append_line(
+        ctx:add(
             string.format(
                 '---@field %s? %s%s',
                 prop.name,
                 prop.type or 'any',
-                docSuffix(prop.doc, docs_enabled)
+                inlineDoc(prop.doc, docs_enabled)
             )
         )
     end
 end
 
-function M.emitClassMethods(ns_name, methods, docs_enabled)
+---@param ctx luagir.Context
+function M.emitClassMethods(ctx, ns_name, methods, docs_enabled)
     for _, method in ipairs(methods) do
-        SCOPE:append_line()
+        ctx:add()
 
         if docs_enabled then
-            M.emitDoc(method.doc)
+            emitDoc(ctx, method.doc)
+        end
+        if method.deprecated then
+            ctx:add('---@deprecated')
         end
 
         for _, param in ipairs(method.parameters) do
-            SCOPE:append_line(
-                string.format(
-                    '---@param %s %s%s',
-                    param.name,
-                    param.type or 'any',
-                    docSuffix(param.doc, docs_enabled)
-                )
-            )
+            emitParameter(ctx, param, docs_enabled)
         end
 
-        if method['return'] then
-            SCOPE:append_line(string.format('---@return %s', method['return']))
-        end
-
-        local param_names = {}
-
-        for _, param in ipairs(method.parameters) do
-            table.insert(param_names, param.name)
-        end
+        emitReturns(ctx, method.returns)
 
         local separator = method.separator or ':'
-
-        SCOPE:append_line(
-            string.format(
-                'function %s%s%s(%s) end',
-                ns_name,
-                separator,
-                method.name,
-                table.concat(param_names, ', ')
-            )
-        )
+        emitCallable(ctx, ns_name, separator, method.name, method.parameters)
     end
 end
 

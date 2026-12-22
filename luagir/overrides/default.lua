@@ -1,10 +1,14 @@
 ---@alias luagir.Override {
---- classes: table<string, luagir.Class>,
+--- classes: table<string, string|table>,
 --- functions: table<string, luagir.Function>,
 --- records: table<string, luagir.Class>,
---- constants: table<string, luagir.Const>,
+--- aliases: table<string, string>,
 --- bitfields: table<string, luagir.Bitfield>,
---- definitions: string[] }
+--- callbacks: table<string, boolean|string>,
+--- constants: table<string, luagir.Const>,
+--- types: table<string, string>,
+--- definitions: string[],
+--- async: table<string, string> }
 
 return {
     classes = {},
@@ -12,6 +16,11 @@ return {
     records = {},
     aliases = {},
     bitfields = {},
+    callbacks = {},
     constants = {},
+    types = {},
     definitions = {},
+    async = {
+        callback_type = 'Gio.AsyncReadyCallback<Gio.AsyncResult<%s>>',
+    },
 }

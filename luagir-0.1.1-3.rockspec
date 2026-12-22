@@ -19,14 +19,20 @@ build = {
         ['luagir'] = 'luagir/init.lua',
         ---
         ['luagir.handlers.parseBitfields'] = 'luagir/handlers/parseBitfields.lua',
+        ['luagir.handlers.parseCallbacks'] = 'luagir/handlers/parseCallbacks.lua',
         ['luagir.handlers.parseClasses'] = 'luagir/handlers/parseClasses.lua',
         ['luagir.handlers.parseConstants'] = 'luagir/handlers/parseConstants.lua',
         ['luagir.handlers.parseEnumerations'] = 'luagir/handlers/parseEnumerations.lua',
         ['luagir.handlers.parseFunctions'] = 'luagir/handlers/parseFunctions.lua',
         --- utils
+        ['luagir.utils.array'] = 'luagir/utils/array.lua',
+        ['luagir.utils.context'] = 'luagir/utils/context.lua',
         ['luagir.utils.file'] = 'luagir/utils/file.lua',
+        ['luagir.utils.naming'] = 'luagir/utils/naming.lua',
+        ['luagir.utils.overrides'] = 'luagir/utils/overrides.lua',
         ['luagir.utils.print'] = 'luagir/utils/print.lua',
         ['luagir.utils.repository'] = 'luagir/utils/repository.lua',
+        ['luagir.utils.types'] = 'luagir/utils/types.lua',
         ['luagir.utils.xml'] = 'luagir/utils/xml.lua',
         --- emitters
         ['luagir.emitters'] = 'luagir/emitters/init.lua',
